@@ -1,0 +1,466 @@
+\documentclass[12pt,a4paper]{article}
+\renewcommand{\baselinestretch}{1.5} 
+\usepackage[latin1]{inputenc}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{algorithm} 
+\usepackage{algpseudocode} 
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{tabulary}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{bm}
+\usepackage{longtable}
+\usepackage{comment}
+\graphicspath{{./}}
+
+\usepackage[hyphens]{url}
+
+\geometry{
+	left=2.5cm,
+	right=2.5cm,
+	top=2.5cm,
+	bottom=3cm,
+	}
+	
+	
+	\usepackage{titlesec}
+	
+	\setcounter{secnumdepth}{4}
+	\setcounter{tocdepth}{4}
+	\titleformat{\paragraph}
+	{\normalfont\normalsize\bfseries}{\theparagraph}{1em}{}
+	\titlespacing*{\paragraph}
+	{0pt}{3.25ex plus 1ex minus .2ex}{1.5ex plus .2ex}
+	
+	\newenvironment{conditions}
+	{\par\vspace{\abovedisplayskip}\noindent\begin{tabular}{>{$}l<{$} @{${}={}$} l}}{\end{tabular}\par\vspace{\belowdisplayskip}}
+	
+		
+\begin{document}
+	\input{titlepage}
+	\pagenumbering{gobble}
+	\renewcommand*\contentsname{Table of Contents}
+	\tableofcontents
+	\newpage
+	\newpage
+    \listoffigures
+    \newpage
+    \newpage
+    \listoftables
+    \newpage
+    \pagenumbering{arabic}
+   
+    % =====================================================================
+    \section{Introduction}
+    % =====================================================================
+	\pagenumbering{arabic} 
+
+	\subsection{Background}
+
+    Sparse matrices are fundamental data structures in scientific computing, numerical simulations,
+    and large-scale data processing. A sparse matrix is one in which the majority of elements are
+    zero, and only the non-zero elements are stored and processed. This property is common in
+    real-world problems such as finite element analysis, computational fluid dynamics, graph-based
+    computations, and machine learning. In these domains, matrices may have millions of rows and
+    columns, yet contain only a small fraction of non-zero entries \cite{barrett1994templates}.
+
+    Traditional serial implementations of sparse matrix operations process one element at a time on
+    a single CPU core. As the size and complexity of problems grow, this serial approach becomes
+    increasingly inadequate. With the widespread availability of multicore processors in modern
+    computing systems, parallel programming has become essential for achieving acceptable
+    performance on large-scale sparse computations \cite{chapman2008using}.
+
+    OpenMP (Open Multi-Processing) is a widely adopted API for shared-memory parallel programming
+    in C, C++, and Fortran. It provides compiler directives, runtime routines, and environment
+    variables that allow developers to express parallelism with minimal changes to existing serial
+    code. OpenMP is particularly suitable for parallelizing loop-based computations such as Sparse
+    Matrix-Vector Multiplication (SpMV), which is one of the most frequently used kernels in
+    numerical computing \cite{xiao2019comparison}.
+
+	\subsection{Introduction to Problem Statement}
+
+    Sparse Matrix-Vector Multiplication (SpMV) computes the product $\mathbf{y} = A\mathbf{x}$,
+    where $A$ is a sparse matrix and $\mathbf{x}$ is a dense vector. Despite its conceptual
+    simplicity, SpMV is notoriously difficult to parallelize efficiently due to two key challenges.
+    First, the irregular distribution of non-zero elements across rows leads to load imbalance when
+    work is divided statically among threads. Second, SpMV is a memory-bound operation, performing
+    very few floating-point operations per memory access, which means performance is limited by
+    memory bandwidth rather than computational throughput \cite{williams2007optimization}.
+
+    This project investigates the parallelization of SpMV using OpenMP on a shared-memory multicore
+    system. We implement and compare two scheduling strategies, static and dynamic, across matrices
+    of varying size and sparsity structure, and analyze the resulting speedup, efficiency, and
+    scalability characteristics.
+
+    % =====================================================================
+    \newpage
+    \section{Literature Review}
+    % =====================================================================
+
+    \begin{longtable}[htp]{|p{2cm}|p{2.5cm}|p{2.5cm}|p{3cm}|p{3.5cm}|}
+    \caption{Summary of Literature Review}
+    \label{Table1}
+    \hline \textbf{References} & \textbf{Concepts Highlighted} & \textbf{Technique(s) Used} & \textbf{Significance / Proposal} & \textbf{Limitations} \\
+
+    \hline \cite{williams2007optimization} & SpMV optimization on multicore; memory bandwidth bottleneck & Performance modeling; cache blocking; register blocking & Identified memory bandwidth as the dominant bottleneck in SpMV and proposed architecture-aware optimizations & Optimizations are architecture-specific and require manual tuning per platform \\
+
+    \hline \cite{bell2008efficient} & SpMV on GPU using CUDA; storage format comparison & ELLPACK, COO, CSR formats on NVIDIA GPUs & Demonstrated that storage format choice significantly impacts SpMV performance on parallel architectures & Results are GPU-specific; CPU OpenMP behaviour differs due to memory hierarchy \\
+
+    \hline \cite{im2004sparsity} & Automated performance tuning for sparse kernels; register and cache blocking & Sparsity optimization framework; automated code generation & Showed that auto-tuned sparse kernels can outperform hand-optimized code across diverse matrices & Framework targets single-core; does not address multicore thread scheduling \\
+
+    \hline \cite{xiao2019comparison} & Comparison of OpenMP, MPI, and CUDA for shared-memory workloads & Parallel loop scheduling; thread affinity & Showed OpenMP provides best programmability for shared-memory SpMV with competitive performance & Study does not analyse schedule type (static vs dynamic) impact on irregular sparse workloads \\
+
+    \hline \cite{chapman2008using} & OpenMP programming model; work sharing constructs; scheduling clauses & \texttt{parallel for}; \texttt{schedule(static)}; \texttt{schedule(dynamic)} & Comprehensive reference for OpenMP parallel loop scheduling strategies and their performance implications & Does not provide empirical analysis specific to sparse numerical kernels \\
+
+    \hline
+    \end{longtable}
+
+
+    % =====================================================================
+    \newpage
+    \section{Research Gaps}
+    % =====================================================================
+
+    Based on the literature review, the following research gaps have been identified:
+
+    \begin{itemize}
+        \item \textit{\textbf{Lack of schedule strategy comparison for SpMV}}: Existing work on
+        parallel SpMV rarely provides a direct empirical comparison between static and dynamic
+        OpenMP scheduling strategies across matrices of different sizes and sparsity patterns.
+        The impact of row-length irregularity on scheduling efficiency is under-studied.
+
+        \item \textit{\textbf{Memory bandwidth analysis for CPU-based SpMV}}: While GPU-based
+        studies identify memory bandwidth as the limiting factor, corresponding analysis for
+        multicore CPU implementations using OpenMP is sparse in the literature. The relationship
+        between matrix size, thread count, and memory saturation is not well characterized.
+
+        \item \textit{\textbf{Scalability behaviour across matrix classes}}: Most studies evaluate
+        a single matrix or matrix class. A comparative scalability study across synthetically
+        generated random matrices and real structural engineering matrices under the same OpenMP
+        framework is missing.
+    \end{itemize}
+
+
+    % =====================================================================
+    \newpage
+    \section{Problem Formulation}
+    % =====================================================================
+
+    The core computational problem addressed in this project is Sparse Matrix-Vector
+    Multiplication (SpMV), formally defined as:
+
+    \[
+        \mathbf{y} = A\mathbf{x}
+    \]
+
+    where:
+    \begin{conditions}
+        A & an $m \times n$ sparse matrix with $\text{nnz}(A) \ll m \times n$ non-zero elements \\
+        \mathbf{x} & a dense input vector of dimension $n$ \\
+        \mathbf{y} & a dense output vector of dimension $m$
+    \end{conditions}
+
+    \vspace{0.5cm}
+    The element-wise computation for each row $i$ of the output is:
+
+    \[
+        y_i = \sum_{j \in \text{row}_i} A_{ij} \cdot x_j, \quad i = 1, 2, \ldots, m
+    \]
+
+    In the serial case, this computation is performed sequentially for each row. The challenge in
+    parallelization is that different rows contain different numbers of non-zero elements, leading
+    to unequal computational work per thread when rows are divided statically. The problem is
+    to distribute the row computations across $p$ threads such that load balance is maximized
+    and execution time is minimized, subject to the constraint that each $y_i$ depends only on
+    row $i$ of $A$ (no inter-row data dependency).
+
+    Performance is evaluated using the following standard metrics:
+
+    \begin{itemize}
+        \item \textbf{Speedup}: $S_p = T_{\text{serial}} / T_{\text{parallel}}$
+        \item \textbf{Efficiency}: $E_p = S_p / p \times 100\%$
+        \item \textbf{Scalability}: behaviour of $S_p$ as $p$ increases from 1 to 16
+    \end{itemize}
+
+
+    % =====================================================================
+    \newpage
+    \section{Objectives}
+    % =====================================================================
+
+    \begin{itemize}
+        \item To implement serial SpMV in C++ using the Compressed Sparse Row (CSR) storage
+        format as a reproducible baseline for performance comparison.
+
+        \item To develop parallel implementations of SpMV using OpenMP, evaluating both static
+        and dynamic scheduling strategies to understand their impact on load balance and
+        execution time.
+
+        \item To analyze parallel performance in terms of speedup, efficiency, and scalability
+        across thread counts of 1, 2, 4, 8, and 16.
+
+        \item To study the effect of matrix size and non-zero density on parallel performance,
+        identifying the conditions under which memory bandwidth becomes the dominant bottleneck.
+    \end{itemize}
+
+
+    % =====================================================================
+    \newpage
+    \section{Methodology}
+    % =====================================================================
+
+    \subsection{Sparse Matrix Storage Formats}
+
+    Two standard storage formats are used in this project.
+
+    \textbf{Coordinate (COO) Format}: Each non-zero element is stored as a triple
+    $(row, col, value)$. This format is simple and easy to construct, but inefficient for
+    SpMV because it requires indirect row indexing on every access.
+
+    \textbf{Compressed Sparse Row (CSR) Format}: The CSR format stores three arrays:
+    \texttt{row\_ptr} (of size $m+1$), \texttt{col\_idx} (of size nnz), and \texttt{values}
+    (of size nnz). Row $i$ contains non-zeros at positions \texttt{row\_ptr[i]} to
+    \texttt{row\_ptr[i+1]-1} in the \texttt{col\_idx} and \texttt{values} arrays. CSR is
+    the standard format for SpMV due to its sequential memory access pattern during
+    row traversal, which is cache-friendly \cite{barrett1994templates}.
+
+    \subsection{Serial SpMV Algorithm}
+
+    The serial CSR SpMV iterates over each row sequentially and accumulates the dot product
+    of that row with the input vector:
+
+    \begin{algorithm}
+    \caption{Serial CSR SpMV}
+    \begin{algorithmic}[1]
+        \Require CSR matrix $A$ (row\_ptr, col\_idx, values), input vector $\mathbf{x}$
+        \Ensure output vector $\mathbf{y}$
+        \For{$i = 0$ \textbf{to} $m - 1$}
+            \State $y[i] \leftarrow 0$
+            \For{$j = \text{row\_ptr}[i]$ \textbf{to} $\text{row\_ptr}[i+1] - 1$}
+                \State $y[i] \leftarrow y[i] + \text{values}[j] \times x[\text{col\_idx}[j]]$
+            \EndFor
+        \EndFor
+        \State \Return $\mathbf{y}$
+    \end{algorithmic}
+    \end{algorithm}
+
+    \subsection{Parallel SpMV with OpenMP}
+
+    The outer loop over rows is parallelized using OpenMP's \texttt{parallel for} directive.
+    Since each row's computation is independent (no write conflicts on $y[i]$ across threads),
+    no synchronization is required inside the loop body. Two scheduling strategies are evaluated:
+
+    \textbf{Static scheduling} divides the $m$ rows into equal-sized chunks assigned to threads
+    at compile time. This is efficient when all rows have similar numbers of non-zeros, but leads
+    to load imbalance for irregular matrices where row lengths vary significantly.
+
+    \textbf{Dynamic scheduling} assigns rows to threads on demand at runtime, with a configurable
+    chunk size (set to 64 in our experiments). This incurs higher scheduling overhead but
+    compensates for load imbalance in irregular matrices.
+
+    \begin{algorithm}
+    \caption{Parallel CSR SpMV with OpenMP}
+    \begin{algorithmic}[1]
+        \Require CSR matrix $A$, input vector $\mathbf{x}$, thread count $p$, schedule type $s$
+        \Ensure output vector $\mathbf{y}$
+        \State Set number of OpenMP threads to $p$
+        \State \textbf{\#pragma omp parallel for schedule($s$)}
+        \For{$i = 0$ \textbf{to} $m - 1$}  \Comment{Each iteration assigned to a thread}
+            \State $\text{sum} \leftarrow 0$
+            \For{$j = \text{row\_ptr}[i]$ \textbf{to} $\text{row\_ptr}[i+1] - 1$}
+                \State $\text{sum} \leftarrow \text{sum} + \text{values}[j] \times x[\text{col\_idx}[j]]$
+            \EndFor
+            \State $y[i] \leftarrow \text{sum}$
+        \EndFor
+        \State \Return $\mathbf{y}$
+    \end{algorithmic}
+    \end{algorithm}
+
+    \subsection{Experimental Setup}
+
+    All experiments were conducted on an Apple M-series multicore processor running macOS,
+    compiled with GCC 15 using \texttt{-O2 -fopenmp -std=c++20}. Execution time was measured
+    using \texttt{std::chrono::high\_resolution\_clock} and averaged over 200 repetitions per
+    configuration to reduce variance. A warm-up run was performed before timing to bring matrix
+    data into the CPU cache.
+
+    Thread counts tested: 1, 2, 4, 8, 16. For each configuration, speedup is computed as
+    $S_p = T_{\text{serial}} / T_{\text{parallel}}$ where $T_{\text{serial}}$ is the average
+    serial execution time.
+
+
+    % =====================================================================
+    \newpage
+    \section{Datasets}
+    % =====================================================================
+
+    Three matrices were used to evaluate performance across a range of sizes and sparsity structures.
+
+    \begin{longtable}[htp]{|p{3cm}|p{4cm}|p{2cm}|p{2cm}|p{3cm}|}
+    \caption{Matrix Datasets Used for Evaluation}
+    \label{Table2}
+    \hline \textbf{Matrix Name} & \textbf{Description} & \textbf{Dimension} & \textbf{NNZ} & \textbf{Source} \\
+
+    \hline \texttt{large.mtx} &
+    Synthetically generated random sparse matrix with diagonal dominance. Uniform random off-diagonal entries. &
+    $10{,}000 \times 10{,}000$ &
+    150,000 &
+    Generated (Python) \\
+
+    \hline \texttt{bcsstk17} &
+    Real structural engineering stiffness matrix from the Harwell-Boeing collection. Symmetric, positive definite. &
+    $10{,}974 \times 10{,}974$ &
+    219,812 &
+    SuiteSparse Matrix Collection \cite{bell2008efficient} \\
+
+    \hline \texttt{xlarge.mtx} &
+    Synthetically generated matrix with variable row density (5 to 50 non-zeros per row), simulating irregular sparsity patterns. &
+    $50{,}000 \times 50{,}000$ &
+    1,419,887 &
+    Generated (Python) \\
+
+    \hline
+    \end{longtable}
+
+    The \texttt{large.mtx} and \texttt{bcsstk17} matrices serve as small-to-medium benchmarks,
+    while \texttt{xlarge.mtx} represents a large-scale irregular problem. The variable row density
+    in \texttt{xlarge.mtx} is particularly useful for exposing the load imbalance behaviour of
+    static vs dynamic scheduling.
+
+
+    % =====================================================================
+    \newpage
+    \section{Results and Discussion}
+    % =====================================================================
+
+    \subsection{Execution Time and Speedup}
+
+    Tables \ref{tab:large}, \ref{tab:bcsstk17}, and \ref{tab:xlarge} present the execution
+    time and speedup results for each matrix across all thread counts and scheduling strategies.
+
+    \begin{table}[h!]
+    \centering
+    \caption{SpMV Performance on \texttt{large.mtx} (10k $\times$ 10k, 150k NNZ, Serial: 0.119 ms)}
+    \label{tab:large}
+    \begin{tabular}{|c|c|c|c|c|}
+    \hline
+    \textbf{Threads} & \textbf{Static (ms)} & \textbf{Speedup (S)} & \textbf{Dynamic (ms)} & \textbf{Speedup (D)} \\
+    \hline
+    1  & 0.112 & 1.06 & 0.115 & 1.03 \\
+    2  & 0.089 & 1.34 & 0.083 & 1.42 \\
+    4  & 0.081 & 1.46 & 0.076 & 1.56 \\
+    8  & 0.085 & 1.40 & 0.087 & 1.36 \\
+    16 & 0.106 & 1.12 & 0.118 & 1.01 \\
+    \hline
+    \end{tabular}
+    \end{table}
+
+    \begin{table}[h!]
+    \centering
+    \caption{SpMV Performance on \texttt{bcsstk17} (10,974 $\times$ 10,974, 219k NNZ, Serial: 0.135 ms)}
+    \label{tab:bcsstk17}
+    \begin{tabular}{|c|c|c|c|c|}
+    \hline
+    \textbf{Threads} & \textbf{Static (ms)} & \textbf{Speedup (S)} & \textbf{Dynamic (ms)} & \textbf{Speedup (D)} \\
+    \hline
+    1  & 0.116 & 1.17 & 0.122 & 1.11 \\
+    2  & 0.090 & 1.50 & 0.087 & 1.56 \\
+    4  & 0.086 & 1.57 & 0.082 & 1.65 \\
+    8  & 0.087 & 1.55 & 0.089 & 1.51 \\
+    16 & 0.104 & 1.30 & 0.110 & 1.22 \\
+    \hline
+    \end{tabular}
+    \end{table}
+
+    \begin{table}[h!]
+    \centering
+    \caption{SpMV Performance on \texttt{xlarge.mtx} (50k $\times$ 50k, 1.42M NNZ, Serial: 1.338 ms)}
+    \label{tab:xlarge}
+    \begin{tabular}{|c|c|c|c|c|}
+    \hline
+    \textbf{Threads} & \textbf{Static (ms)} & \textbf{Speedup (S)} & \textbf{Dynamic (ms)} & \textbf{Speedup (D)} \\
+    \hline
+    1  & 1.164 & 1.15 & 1.208 & 1.11 \\
+    2  & 0.670 & 2.00 & 0.691 & 1.94 \\
+    4  & 0.530 & 2.53 & 0.478 & 2.80 \\
+    8  & 0.435 & 3.08 & 0.433 & 3.09 \\
+    16 & 0.416 & 3.22 & 0.466 & 2.87 \\
+    \hline
+    \end{tabular}
+    \end{table}
+
+    \subsection{Key Findings}
+
+    \textbf{Finding 1: Matrix size governs scalability.}
+    Small matrices (\texttt{large.mtx}, \texttt{bcsstk17}) achieve a peak speedup of
+    approximately 1.56$\times$ to 1.65$\times$ at 4 threads, while the large matrix
+    (\texttt{xlarge.mtx}) reaches 3.22$\times$ at 16 threads. This difference arises
+    because with larger datasets, threads remain productive for longer relative to the
+    fixed overhead of OpenMP thread creation and synchronization. For small matrices,
+    this overhead dominates and limits achievable speedup.
+
+    \textbf{Finding 2: Dynamic scheduling outperforms static for small and medium matrices.}
+    For \texttt{large.mtx} and \texttt{bcsstk17}, dynamic scheduling consistently achieves
+    higher speedup than static at 2 and 4 threads. This is because the non-zero elements
+    are not uniformly distributed across rows; some rows are significantly longer than others.
+    Static scheduling assigns equal numbers of rows to each thread regardless of their length,
+    leading to load imbalance where some threads finish early and remain idle while others
+    continue processing. Dynamic scheduling mitigates this by handing out rows on demand
+    \cite{chapman2008using}.
+
+    \textbf{Finding 3: Static scheduling overtakes dynamic at high thread counts for large matrices.}
+    For \texttt{xlarge.mtx} at 16 threads, static achieves 3.22$\times$ versus dynamic's
+    2.87$\times$. At high thread counts, dynamic scheduling's runtime dispatch overhead
+    (the cost of repeatedly checking for available work) becomes a significant fraction of
+    the computation time. Static scheduling, which has zero runtime overhead, therefore
+    gains an advantage when thread counts are high and the matrix is large.
+
+    \textbf{Finding 4: Memory bandwidth is the hard ceiling on speedup.}
+    SpMV performs approximately two floating-point operations per memory access (one multiply,
+    one add, with two memory reads: a matrix value and a vector element). This extremely low
+    arithmetic intensity makes SpMV a memory-bound kernel. Once all memory channels are
+    saturated, additional threads cannot improve throughput regardless of scheduling strategy.
+    This explains why speedup curves flatten and eventually decline beyond 4--8 threads, far
+    below the ideal linear speedup. This is consistent with findings reported by
+    \cite{williams2007optimization} for multicore SpMV.
+
+    \subsection{Efficiency Analysis}
+
+    Table \ref{tab:efficiency} summarises the parallel efficiency $E_p = S_p / p \times 100\%$
+    for the best-performing configuration at each thread count.
+
+    \begin{table}[h!]
+    \centering
+    \caption{Parallel Efficiency (\%) for Best Configuration per Matrix}
+    \label{tab:efficiency}
+    \begin{tabular}{|c|c|c|c|}
+    \hline
+    \textbf{Threads} & \textbf{large.mtx} & \textbf{bcsstk17} & \textbf{xlarge.mtx} \\
+    \hline
+    1  & 103\% & 117\% & 115\% \\
+    2  & 71\%  & 78\%  & 100\% \\
+    4  & 39\%  & 41\%  & 70\%  \\
+    8  & 18\%  & 19\%  & 39\%  \\
+    16 & 7\%   & 8\%   & 20\%  \\
+    \hline
+    \end{tabular}
+    \end{table}
+
+    Efficiency drops rapidly with increasing thread count for all matrices, reflecting the
+    memory-bound nature of SpMV. The larger matrix sustains higher efficiency at all thread
+    counts, confirming that workload size is the primary factor governing parallel scalability
+    for this kernel.
+
+
+    % =====================================================================
+    \newpage
+    \addcontentsline{toc}{section}{References}
+    \bibliographystyle{IEEEtran}
+    \bibliography{mybib}
+  
+\end{document}
